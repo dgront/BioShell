@@ -5,11 +5,11 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{Hash, Hasher};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Write, self};
 use std::time::Instant;
+
 use bioshell_seq::sequence::{FastaIterator, FastaParsingMode, parse_sequence_id, Sequence, SequenceReporter, SplitFasta, WriteFasta};
-use bioshell_seq::sequence::filters::{HasSequenceMotif, ShorterThan, IsProtein, IsNucleic, SequenceFilter, LongerThan,
-                             ContainsAA, ContainsX, LogicalNot, DescriptionContains};
+use bioshell_seq::sequence::filters::{HasSequenceMotif, ShorterThan, IsProtein, IsNucleic, SequenceFilter, LongerThan, ContainsAA, ContainsX, LogicalNot, DescriptionContains, DescriptionContainsAny};
 use bioshell_core::io::{open_file, out_writer};
 use bioshell_seq::SequenceError;
 
@@ -86,6 +86,9 @@ struct Args {
     /// print sequences whose description contains a certain substring, e.g. CYP1A or "DNA BINDING"
     #[clap(long)]
     description_contains: Option<String>,
+    /// print sequences whose description contains any substring from a list loaded from a file
+    #[clap(long)]
+    description_contains_list: Option<String>,
     /// print sequences that contain a given sequence motif, e.g. "G[ST]N[ST]K" or "(ExxR|(PxR[FD])"
     #[clap(long)]
     has_motif: Option<String>,
@@ -97,7 +100,10 @@ struct Args {
     out_width: usize,
     /// be more verbose and log program actions on the screen
     #[clap(short, long, short='v')]
-    verbose: bool
+    verbose: bool,
+    /// Display sequence processing progress.
+    #[arg(long)]
+    progress: bool,
 }
 
 
@@ -200,6 +206,13 @@ pub fn main() -> Result<(), SequenceError> {
         basic_filters.push(Box::new(DescriptionContains{ substring: s }))
     }
 
+    // ---------- Check is user wants to filter sequences by  description substrings from a file
+    if let Some(s) = args.description_contains_list {
+        let reader = BufReader::new(File::open(s)?);
+        let keys = reader.lines().collect::<Result<Vec<String>, _>>()?;
+        basic_filters.push(Box::new(DescriptionContainsAny::new(keys)))
+    }
+
     let mut represented_sequences: HashMap<u64, Vec<String>> = HashMap::new();
 
     let mut output_seq: Option<Vec<Sequence>> = if args.sort { Some(vec![]) } else { None };
@@ -217,6 +230,12 @@ pub fn main() -> Result<(), SequenceError> {
     for seq_result in seq_iter {
         let sequence= seq_result?;
         cnt_all += 1;
+
+        if args.progress && cnt_all % 10_000 == 0 {
+            eprint!("\rSequences processed: {}", cnt_all);
+            io::stderr().flush()?;
+        }
+
         // ---------- check basic filters first
         let mut filters_ok = true;
         for filter in &basic_filters {
@@ -260,7 +279,7 @@ pub fn main() -> Result<(), SequenceError> {
                 }
             }
             if !if_found { debug!("Nothing found for {}",sequence.first_id(true)); }
-            if cnt_all % 100 == 0 { debug!("Processed {} sequences",cnt_all); }
+            if cnt_all % 1000 == 0 { debug!("Processed {} sequences",cnt_all); }
             continue;   // --- don't go below, since the sequence is already printed; instead start with the next sequence
         }
         // ---------- remove redundant sequences

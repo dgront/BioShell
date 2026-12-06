@@ -1,3 +1,4 @@
+use aho_corasick::AhoCorasick;
 use regex::{Regex};
 
 use crate::sequence::{count_residue_type, Sequence};
@@ -24,10 +25,40 @@ pub trait SequenceFilter {
 pub struct DescriptionContains { pub substring: String}
 
 impl SequenceFilter for DescriptionContains {
+
+    #[inline]
     fn filter(&self, sequence: &Sequence) -> bool {
         sequence.description().contains(self.substring.as_str())
     }
 }
+
+
+/// Returns `true` if a description of a given [`Sequence`](Sequence) contains a given substring
+///
+/// # Example
+/// ```
+/// use bioshell_seq::sequence::filters::{SequenceFilter, DescriptionContainsAny};
+/// use bioshell_seq::sequence::Sequence;
+/// let filter = DescriptionContainsAny::new(["EGCR1_03845"]);
+/// let seq = Sequence::from_str("EGCR1_03845", "MKCEIIPERCIACGLCQTIAPEIFDYTDDGLVLFVGEPEATHEF");
+/// assert!(filter.filter(&seq));
+/// ```
+pub struct DescriptionContainsAny { matcher: AhoCorasick }
+
+impl DescriptionContainsAny {
+    pub fn new<I, S>(substrings: I) -> Self
+    where I: IntoIterator<Item = S>, S: AsRef<[u8]> {
+        Self {
+            matcher: AhoCorasick::new(substrings).expect("Failed to build substring matcher"),
+        }
+    }
+}
+
+impl SequenceFilter for DescriptionContainsAny {
+    #[inline]
+    fn filter(&self, sequence: &Sequence) -> bool { self.matcher.is_match(sequence.description()) }
+}
+
 
 /// Always returns `true`; serves as the defafult filter that pass every sequence
 pub struct AlwaysTrue;
